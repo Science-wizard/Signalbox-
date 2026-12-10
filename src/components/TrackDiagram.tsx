@@ -1,5 +1,5 @@
 import {
-  DIAMOND, MERGE, SIGNAL_GEO, subPathD,
+  DIAMOND, MERGE, SIGNAL_GEO, nearestS, subPathD,
   type Path, type RoutePaths,
 } from '../game/track';
 import { SIGNAL_LEVER, lockedRoute, lever, type LeverState } from '../game/interlocking';
@@ -83,7 +83,7 @@ function PointsStand({ x, y, reverse, branchAngle, label }: { x: number; y: numb
     <g transform={`translate(${x},${y})`}>
       <rect x={-26} y={-15} width={52} height={30} rx={4} fill="#F6EED6" stroke="#3A3428" strokeWidth={1.6} />
       <line x1={-14} y1={0} x2={14} y2={0} stroke="#8A7A52" strokeWidth={2} strokeDasharray="3 3" />
-      <g transform={`rotate(${reverse ? branchAngle : 0})`} className="pointsNeedle">
+      <g style={{ transform: `rotate(${reverse ? branchAngle : 0}deg)`, transformOrigin: '27% 50%' }} className="pointsNeedle">
         <line x1={-7} y1={0} x2={15} y2={0} stroke="#B98A1F" strokeWidth={4.4} strokeLinecap="round" />
         <path d="M15,0 L8,-4 L8,4 Z" fill="#8A6D1F" />
       </g>
@@ -98,6 +98,10 @@ export default function TrackDiagram({ paths, trains, levers, diamondFouling }: 
   const locked = lockedRoute(levers);
   const reverse = lever(levers, 2);
   const active = trains.filter((t) => t.spawned && !t.exited);
+  const dDown = nearestS(paths.DOWN_MAIN, DIAMOND);
+  const dBranch = nearestS(paths.DOWN_BRANCH, DIAMOND);
+  const mUp = nearestS(paths.UP_MAIN, MERGE);
+  const mBranchUp = nearestS(paths.BRANCH_UP, MERGE);
 
   return (
     <svg viewBox="0 0 1240 430" className="trackSvg" role="img" aria-label="Ashford Junction track diagram">
@@ -117,6 +121,23 @@ export default function TrackDiagram({ paths, trains, levers, diamondFouling }: 
           <path d={fullD(p)} stroke="#F4EAD0" strokeWidth={3.4} strokeLinecap="round" />
         </g>
       ))}
+
+      {/* points-set road state: selected road glows amber, the road not set dims away */}
+      <g key={reverse ? 'rev' : 'nor'} className="roadFade">
+        {reverse ? (
+          <>
+            <path d={subPathD(paths.BRANCH_UP, 0, mBranchUp)} className="roadAmber" />
+            <path d={subPathD(paths.DOWN_MAIN, dDown, paths.DOWN_MAIN.length)} className="roadMuted" />
+            <path d={subPathD(paths.UP_MAIN, 0, mUp)} className="roadMuted" />
+          </>
+        ) : (
+          <>
+            <path d={fullD(paths.DOWN_MAIN)} className="roadAmber" />
+            <path d={fullD(paths.UP_MAIN)} className="roadAmber" />
+            <path d={subPathD(paths.BRANCH_UP, 0, mBranchUp)} className="roadMuted" />
+          </>
+        )}
+      </g>
 
       {/* locked route illumination over the track bed */}
       {locked && (
@@ -150,6 +171,14 @@ export default function TrackDiagram({ paths, trains, levers, diamondFouling }: 
       <PointsStand x={DIAMOND.x - 92} y={DIAMOND.y - 42} reverse={reverse} branchAngle={-26} label="101A" />
       <PointsStand x={MERGE.x - 8} y={MERGE.y + 44} reverse={reverse} branchAngle={-42} label="101B" />
 
+      {/* turnout blades — bright brass lies on the road 101 is set for */}
+      <g fill="none" strokeLinecap="round">
+        <path d={subPathD(paths.DOWN_MAIN, dDown - 38, dDown + 78)} className={reverse ? 'bladeIdle' : 'bladeActive'} />
+        <path d={subPathD(paths.DOWN_BRANCH, dBranch - 38, dBranch + 78)} className={reverse ? 'bladeActive' : 'bladeIdle'} />
+        <path d={subPathD(paths.UP_MAIN, mUp - 38, mUp + 38)} className={reverse ? 'bladeIdle' : 'bladeActive'} />
+        <path d={subPathD(paths.BRANCH_UP, mBranchUp - 78, mBranchUp + 38)} className={reverse ? 'bladeActive' : 'bladeIdle'} />
+      </g>
+
       {/* signals */}
       {SIGNAL_GEO.map((sg) => {
         const on = lever(levers, SIGNAL_LEVER[sg.id]);
@@ -159,9 +188,13 @@ export default function TrackDiagram({ paths, trains, levers, diamondFouling }: 
           <g key={sg.id} transform={`translate(${sg.glyph.x},${sg.glyph.y})`}>
             <line x1={0} y1={above ? 14 : -14} x2={0} y2={stemTo - sg.glyph.y + (above ? 26 : -26)} stroke="#2B2820" strokeWidth={3} />
             <rect x={-9} y={-17} width={18} height={34} rx={5} fill="#221F1A" stroke="#0F0E0C" strokeWidth={1.4} />
+            <g className="sigArm" style={{ transform: `rotate(${on ? 48 : 0}deg)` }}>
+              <rect x={0} y={-16.5} width={34} height={7} rx={2.5} fill={on ? '#2E9E5B' : '#C1272D'} stroke="#1C1A16" strokeWidth={1.2} />
+              {!on && <rect x={20} y={-16.5} width={6} height={7} fill="#F6EED6" />}
+            </g>
             <circle cx={0} cy={-8} r={5.2} fill={on ? '#5C2A26' : '#E03A30'} stroke="#0F0E0C" strokeWidth={1} className={on ? '' : 'lampRedGlow'} />
             <circle cx={0} cy={8} r={5.2} fill={on ? '#35E08A' : '#1E4030'} stroke="#0F0E0C" strokeWidth={1} className={on ? 'lampGreenGlow' : ''} />
-            <g transform={`translate(${above ? 16 : 16},${above ? -20 : 8})`}>
+            <g transform={above ? 'translate(16,10)' : 'translate(-44,8)'}>
               <rect x={0} y={-8} width={26} height={16} rx={3} fill="#F6EED6" stroke="#3A3428" strokeWidth={1.3} />
               <text x={13} y={4} textAnchor="middle" className="svgTinyPlate">{sg.id}</text>
             </g>
@@ -192,5 +225,17 @@ export default function TrackDiagram({ paths, trains, levers, diamondFouling }: 
         <TrainConsist key={t.headcode} train={t} paths={paths} />
       ))}
     </svg>
+  );
+}
+
+export function DiagramLegend() {
+  return (
+    <div className="diagramLegend" aria-label="Track diagram legend">
+      <span><i className="lg lg-blade" />Brass blades = road 101 is set for</span>
+      <span><i className="lg lg-amber" />Amber wash = points selected</span>
+      <span><i className="lg lg-green" />Green dash = route locked, signals off</span>
+      <span><i className="lg lg-red" />Red flood = track circuit occupied</span>
+      <span><i className="lg lg-dim" />Dimmed track = road not set</span>
+    </div>
   );
 }

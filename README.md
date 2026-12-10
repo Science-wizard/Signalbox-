@@ -15,6 +15,14 @@ npm run dev        # http://localhost:5173
 npm run build      # production build into dist/
 ```
 
+The game opens on the **Lever School tutorial** — a separate training screen
+with its own panel and frame. Ten short steps teach you to shift the tracks
+(points blades throw at both turnouts), lock the path with the FPL (try moving
+the points and feel the refusal), set entry then advance signals, run training
+trains through, and clear the road behind them — finishing with an endless
+free-practice mode. Skippable at any time; the in-game **Tutorial** button
+reopens it (the duty pauses while you learn).
+
 Click a lever, or press keys **1–8**. Sound on for bells, clacks and refusals.
 
 **The frame** (left to right): S1 Down Home · Points 101 · FPL 101 ·
@@ -54,6 +62,10 @@ signal at danger) −120 · standing foul of the diamond −40. Eight trains,
 - `src/game/trains.ts` — the 8-train timetable and train physics data.
 - `src/game/audio.ts` — WebAudio bells, lever clacks, refusal buzzes.
 - `src/components/` — track diagram (SVG), lever frame, timetable,
-  route-locking table and box log.
+  route-locking table and box log, plus the tutorial screen.
+- The diagram shows the tracks themselves moving: brass turnout blades lie on
+  the road 101 is set for, the selected road washes amber while the other road
+  dims, semaphore arms drop as signals come off, locked routes flow green,
+  and occupied track circuits flood red.
 
 First slice: one double-track junction, 8 trains, full route locking.

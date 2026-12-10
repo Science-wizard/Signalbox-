@@ -12,7 +12,8 @@ import {
   type TrainRuntime,
 } from './game/trains';
 import { alarmBell, bell, clearDing, ensureAudio, leverClack, refusalBuzz, setMuted as setAudioMuted } from './game/audio';
-import TrackDiagram from './components/TrackDiagram';
+import TrackDiagram, { DiagramLegend } from './components/TrackDiagram';
+import Tutorial from './components/Tutorial';
 import LeverFrame from './components/LeverFrame';
 import { EventLog, RouteLockingTable, Timetable, type LogEvent } from './components/Panels';
 
@@ -231,6 +232,13 @@ export default function App() {
   const [muted, setMuted] = useState(false);
   const [assist, setAssist] = useState(true);
   const [shakingLever, setShakingLever] = useState<number | null>(null);
+  const [view, setViewState] = useState<'tutorial' | 'game'>('tutorial');
+  const viewRef = useRef<'tutorial' | 'game'>('tutorial');
+  const setView = (v: 'tutorial' | 'game') => {
+    viewRef.current = v;
+    setViewState(v);
+    window.scrollTo({ top: 0 });
+  };
 
   useEffect(() => {
     let raf = 0;
@@ -238,7 +246,7 @@ export default function App() {
     const loop = (now: number) => {
       const dt = Math.min(0.05, (now - last) / 1000);
       last = now;
-      stepSim(simRef.current, dt);
+      if (viewRef.current === 'game') stepSim(simRef.current, dt);
       setTick((x) => x + 1);
       raf = requestAnimationFrame(loop);
     };
@@ -329,6 +337,17 @@ export default function App() {
   const grade = sim.score >= 720 ? 'S' : sim.score >= 600 ? 'A' : sim.score >= 450 ? 'B' : sim.score >= 300 ? 'C' : 'D';
   const gradeTitle = grade === 'S' ? 'Master Signaller' : grade === 'A' ? 'Signaller, First Class' : grade === 'B' ? 'Competent Signaller' : grade === 'C' ? 'Passed — With Promises' : 'Back to the frame school';
 
+  if (view === 'tutorial') {
+    return (
+      <Tutorial
+        onStartDuty={() => {
+          setView('game');
+          if (!simRef.current.started) startDuty();
+        }}
+      />
+    );
+  }
+
   return (
     <div className="appShell">
       <header className="topBar">
@@ -344,6 +363,7 @@ export default function App() {
           <div className="hudPlate scorePlate"><span className="hudLabel">Score</span><strong className="mono">{Math.max(0, sim.score)}</strong></div>
           <div className="hudPlate"><span className="hudLabel">Trains clear</span><strong className="mono">{cleared}/8</strong></div>
           <div className={`hudPlate${sim.nearMisses ? ' danger' : ''}`}><span className="hudLabel">Near misses</span><strong className="mono">{sim.nearMisses}</strong></div>
+          <button type="button" className="hudBtn" onClick={() => setView('tutorial')} title="Open the training screen — the duty pauses while you learn">Tutorial</button>
           <button type="button" className={`hudBtn${assist ? ' active' : ''}`} onClick={() => setAssist((v) => !v)} title="Highlight the next lever you should move">
             Assist {assist ? 'on' : 'off'}
           </button>
@@ -380,6 +400,7 @@ export default function App() {
           <div className={`diagramWrap${diamondFouling ? ' fouling' : ''}`}>
             <TrackDiagram paths={PATHS} trains={sim.trains} levers={levers} diamondFouling={diamondFouling} />
           </div>
+          <DiagramLegend />
 
           <div className="panelGrid">
             <Timetable trains={sim.trains} elapsed={sim.elapsed} />
