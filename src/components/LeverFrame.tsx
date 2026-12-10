@@ -1,13 +1,13 @@
-import { LEVER_META, lever, type LeverState } from '../game/interlocking';
-import type { RouteId } from '../game/track';
-import { routeDef } from '../game/interlocking';
+import { lever, type LeverState } from '../game/interlocking';
+import type { LeverMeta } from '../game/junctions';
 
 interface Props {
   levers: LeverState;
+  meta: LeverMeta[];
   onLever: (n: number) => void;
   hintLever: number | null;
   shakingLever: number | null;
-  locked: RouteId | null;
+  lockedCodes: string | null;
 }
 
 function stateLabel(n: number, pulled: boolean): string {
@@ -16,17 +16,17 @@ function stateLabel(n: number, pulled: boolean): string {
   return pulled ? 'OFF · GREEN' : 'ON · DANGER';
 }
 
-export default function LeverFrame({ levers, onLever, hintLever, shakingLever, locked }: Props) {
+export default function LeverFrame({ levers, meta, onLever, hintLever, shakingLever, lockedCodes }: Props) {
   return (
     <div className="leverFrameWrap">
       <div className="leverFrameHead">
         <span className="frameTitle">SKINNER &amp; Co. · LEVER FRAME No. 2 · 8 LEVERS</span>
-        <span className={locked ? 'lockLamp on' : 'lockLamp'}>
-          {locked ? `ROUTE ${routeDef(locked).code} LOCKED — ${routeDef(locked).name.toUpperCase()}` : 'FRAME FREE — NO ROUTE SET'}
+        <span className={lockedCodes ? 'lockLamp on' : 'lockLamp'}>
+          {lockedCodes ? `ROUTE${lockedCodes.includes('+') ? 'S' : ''} LOCKED — ${lockedCodes}` : 'FRAME FREE — NO ROUTE SET'}
         </span>
       </div>
       <div className="leverFrame">
-        {LEVER_META.map((m) => {
+        {meta.map((m) => {
           const pulled = lever(levers, m.n);
           const isHint = hintLever === m.n;
           const isShaking = shakingLever === m.n;

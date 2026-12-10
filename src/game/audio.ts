@@ -110,6 +110,49 @@ export function alarmBell() {
   bell(3, 1175);
 }
 
+/** Deep rumble as a train passes over the junction. */
+export function rumble() {
+  if (!ctx || !master || muted) return;
+  const t = ctx.currentTime;
+  noiseBurst(t, 0.9, 0.9, 220);
+  noiseBurst(t + 0.15, 0.6, 0.7, 140);
+  thunk(t, 52, 0.85, 0.9);
+}
+
+/** Looping weather ambience (rain on the box roof). */
+let ambSource: AudioBufferSourceNode | null = null;
+let ambGain: GainNode | null = null;
+
+export function setAmbience(kind: 'none' | 'rain') {
+  if (ambSource) {
+    try { ambSource.stop(); } catch { /* already stopped */ }
+    ambSource.disconnect();
+    ambSource = null;
+  }
+  ambGain = null;
+  if (kind === 'none' || !ctx || !master) return;
+  const len = ctx.sampleRate * 2;
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  let last = 0;
+  for (let i = 0; i < len; i++) {
+    const white = Math.random() * 2 - 1;
+    last = last * 0.72 + white * 0.28; // pinkish
+    data[i] = last * 1.6;
+  }
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.loop = true;
+  const filter = ctx.createBiquadFilter();
+  filter.type = 'lowpass';
+  filter.frequency.value = 1100;
+  ambGain = ctx.createGain();
+  ambGain.gain.value = 0.055;
+  src.connect(filter).connect(ambGain).connect(master);
+  src.start();
+  ambSource = src;
+}
+
 /** Small pleasant ding when a train clears on time. */
 export function clearDing() {
   if (!ctx || muted) return;

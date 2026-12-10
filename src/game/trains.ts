@@ -20,8 +20,8 @@ export interface TrainDef {
 export const CLOCK_START = 6 * 3600; // 06:00:00
 export const CLOCK_RATE = 3; // game seconds per real second
 
-export function clockLabel(elapsedReal: number): string {
-  const t = CLOCK_START + elapsedReal * CLOCK_RATE;
+export function clockLabel(elapsedReal: number, startSec: number = CLOCK_START): string {
+  const t = startSec + elapsedReal * CLOCK_RATE;
   const hh = Math.floor(t / 3600) % 24;
   const mm = Math.floor((t % 3600) / 60);
   const ss = Math.floor(t % 60);
@@ -61,6 +61,8 @@ export interface TrainRuntime extends TrainDef {
   delaySec: number | null;
   points: number; // score contribution once exited
   consistLength: number;
+  bonus?: boolean; // relief service: +50 bonus points when on time
+  rumbled?: boolean; // passed the junction centre (for the rumble sound)
 }
 
 export function makeRuntime(def: TrainDef, pathLength: number): TrainRuntime {

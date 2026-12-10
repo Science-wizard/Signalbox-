@@ -84,16 +84,12 @@ export function branchSW(): Pt[] {
   return quad(DIAMOND, { x: 612, y: 274 }, MERGE);
 }
 
-export type RouteId = 'DOWN_MAIN' | 'DOWN_BRANCH' | 'UP_MAIN' | 'BRANCH_UP';
+export type RouteId = string;
 
-export interface RoutePaths {
-  DOWN_MAIN: Path;
-  DOWN_BRANCH: Path;
-  UP_MAIN: Path;
-  BRANCH_UP: Path;
-}
+export type RoutePaths = Record<RouteId, Path>;
 
-export function buildRoutes(): RoutePaths {
+/** Ashford Junction — diamond crossing + branch. */
+export function buildAshfordPaths(): RoutePaths {
   const ne = branchNE();
   const sw = branchSW();
   return {
@@ -106,6 +102,39 @@ export function buildRoutes(): RoutePaths {
       ...sw.slice(1),
       { x: -80, y: UP_Y },
     ]),
+  };
+}
+
+/** Backwards-compatible alias. */
+export const buildRoutes = buildAshfordPaths;
+
+export const XW: Pt = { x: 560, y: DOWN_Y };
+export const XE: Pt = { x: 760, y: UP_Y };
+
+/** Kingsway Crossing — scissors crossover between the mains. */
+export function buildKingswayPaths(): RoutePaths {
+  const diagDown = quad(XW, { x: 648, y: 252 }, XE);
+  const diagUp = quad(XE, { x: 672, y: 258 }, XW);
+  return {
+    DOWN_MAIN: buildPath([{ x: -80, y: DOWN_Y }, { x: 1320, y: DOWN_Y }]),
+    DOWN_CROSS: buildPath([{ x: -80, y: DOWN_Y }, XW, ...diagDown.slice(1), { x: 1320, y: UP_Y }]),
+    UP_MAIN: buildPath([{ x: 1320, y: UP_Y }, { x: -80, y: UP_Y }]),
+    UP_CROSS: buildPath([{ x: 1320, y: UP_Y }, XE, ...diagUp.slice(1), { x: -80, y: DOWN_Y }]),
+  };
+}
+
+export const PT_TOP: Pt = { x: 620, y: DOWN_Y };
+export const PT_BOT: Pt = { x: 760, y: UP_Y };
+
+/** Portside — twin turnouts: branch off the Down, freight siding off the Up. */
+export function buildPortsidePaths(): RoutePaths {
+  const branchCurve = quad(PT_TOP, { x: 765, y: 202 }, { x: 905, y: 118 });
+  const sidingCurve = quad(PT_BOT, { x: 655, y: 352 }, { x: 555, y: 404 });
+  return {
+    DOWN_MAIN: buildPath([{ x: -80, y: DOWN_Y }, { x: 1320, y: DOWN_Y }]),
+    DOWN_BRANCH: buildPath([{ x: -80, y: DOWN_Y }, PT_TOP, ...branchCurve.slice(1), { x: 1155, y: 87 }, { x: 1320, y: 62 }]),
+    UP_MAIN: buildPath([{ x: 1320, y: UP_Y }, { x: -80, y: UP_Y }]),
+    UP_SIDING: buildPath([{ x: 1320, y: UP_Y }, PT_BOT, ...sidingCurve.slice(1), { x: 420, y: 426 }, { x: 250, y: 438 }]),
   };
 }
 

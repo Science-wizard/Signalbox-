@@ -1,40 +1,30 @@
 import { useEffect, useRef, useState } from 'react';
+import { nearestS } from '../game/track';
 import {
-  buildRoutes, nearestS, DIAMOND, MERGE, SIGNAL_GEO, type RouteId,
-} from '../game/track';
-import {
-  attemptToggle, computeHint, lever, lockedRoute, pointsReverse, fplPulled, routeDef,
-  ROUTE_SIGNALS, SIGNAL_LEVER, type InterlockContext, type LeverState,
+  attemptToggle, computeHint, lever, lockedRoutes, pointsReverse, fplPulled, routeById,
+  type InterlockContext, type LeverState,
 } from '../game/interlocking';
+import { ASHFORD, buildZoneIndex, getJunction, getJunctionPaths, zonesOverlappedBy, type JunctionDef } from '../game/junctions';
 import { makeRuntime, type TrainDef, type TrainRuntime } from '../game/trains';
 import { bell, clearDing, ensureAudio, leverClack, refusalBuzz } from '../game/audio';
 import TrackDiagram, { DiagramLegend } from './TrackDiagram';
 import LeverFrame from './LeverFrame';
 
-const PATHS = buildRoutes();
-
-const SIGNAL_S: Record<RouteId, Record<string, number>> = (() => {
-  const out = {} as Record<RouteId, Record<string, number>>;
-  (Object.keys(ROUTE_SIGNALS) as RouteId[]).forEach((r) => {
-    out[r] = {};
-    for (const sig of ROUTE_SIGNALS[r]) {
-      const geo = SIGNAL_GEO.find((g) => g.id === sig)!;
-      out[r][sig] = nearestS(PATHS[r], geo.trackPt);
+const signalSCache = new Map<string, Record<string, Record<string, number>>>();
+function signalSFor(j: JunctionDef): Record<string, Record<string, number>> {
+  let cached = signalSCache.get(j.id);
+  if (cached) return cached;
+  const paths = getJunctionPaths(j);
+  const out: Record<string, Record<string, number>> = {};
+  for (const route of j.routes) {
+    out[route.id] = {};
+    for (const sig of j.signals) {
+      if (sig.routes.includes(route.id)) out[route.id][sig.id] = nearestS(paths[route.id], sig.geo.trackPt);
     }
-  });
+  }
+  signalSCache.set(j.id, out);
   return out;
-})();
-
-const DIAMOND_S: Record<RouteId, number> = {
-  DOWN_MAIN: nearestS(PATHS.DOWN_MAIN, DIAMOND),
-  DOWN_BRANCH: nearestS(PATHS.DOWN_BRANCH, DIAMOND),
-  UP_MAIN: nearestS(PATHS.UP_MAIN, DIAMOND),
-  BRANCH_UP: nearestS(PATHS.BRANCH_UP, DIAMOND),
-};
-const MERGE_S: Partial<Record<RouteId, number>> = {
-  UP_MAIN: nearestS(PATHS.UP_MAIN, MERGE),
-  BRANCH_UP: nearestS(PATHS.BRANCH_UP, MERGE),
-};
+}
 
 const TRAIN_BRANCH_DOWN: TrainDef = {
   headcode: '2TUT', route: 'DOWN_BRANCH', cls: 'Local', from: 'Westford', to: 'Millbrook',
@@ -50,6 +40,36 @@ const FREE_CYCLE: TrainDef[] = [
   { headcode: '2C08', route: 'DOWN_BRANCH', cls: 'Local', from: 'Westford', to: 'Millbrook', spawnAt: 0, schedLabel: '--:--', livery: '#2E6B34', units: 3, cruise: 76 },
   { headcode: '1E55', route: 'BRANCH_UP', cls: 'Express', from: 'Millbrook', to: 'Westford', spawnAt: 0, schedLabel: '--:--', livery: '#5B2A6E', units: 3, cruise: 86 },
 ];
+
+const TRAIN_KINGS_CROSS: TrainDef = {
+  headcode: '2K01', route: 'DOWN_CROSS', cls: 'Local', from: 'Westfield', to: 'Eastport',
+  spawnAt: 0, schedLabel: '--:--', livery: '#17616B', units: 3, cruise: 76,
+};
+const TRAIN_KINGS_DOWN: TrainDef = {
+  headcode: '1K02', route: 'DOWN_MAIN', cls: 'Express', from: 'Westfield', to: 'Eastport',
+  spawnAt: 0, schedLabel: '--:--', livery: '#7A1E2B', units: 3, cruise: 88,
+};
+const TRAIN_KINGS_UP: TrainDef = {
+  headcode: '2K03', route: 'UP_MAIN', cls: 'Local', from: 'Eastport', to: 'Westfield',
+  spawnAt: 0, schedLabel: '--:--', livery: '#274E7D', units: 3, cruise: 76,
+};
+const TRAIN_PORT_BRANCH: TrainDef = {
+  headcode: '2P01', route: 'DOWN_BRANCH', cls: 'Local', from: 'Westfield', to: 'Millbrook',
+  spawnAt: 0, schedLabel: '--:--', livery: '#2E6B34', units: 3, cruise: 76,
+};
+const TRAIN_PORT_SIDING: TrainDef = {
+  headcode: '6P02', route: 'UP_SIDING', cls: 'Freight', from: 'Eastport', to: 'Portside Sidings',
+  spawnAt: 0, schedLabel: '--:--', livery: '#5C5548', units: 4, cruise: 58,
+};
+
+function freeCycleFor(j: JunctionDef): TrainDef[] {
+  if (j.id === 'ashford') return FREE_CYCLE;
+  return j.routes.map((r) => ({
+    headcode: `2${r.code}99`, route: r.id, cls: 'Local',
+    from: r.fromStation, to: r.toStation, spawnAt: 0, schedLabel: '--:--',
+    livery: '#17616B', units: 3, cruise: 78,
+  }));
+}
 
 interface StepMeta { title: string; body: string[] }
 
@@ -120,11 +140,48 @@ const STEPS: StepMeta[] = [
     ],
   },
   {
+    title: 'One recipe, three boxes',
+    body: [
+      'You have learned the whole craft on Ashford: shift the tracks, lock the path, entry then advance, watch it through, clear behind it. Every junction in Signalbox works exactly that way — what changes is the track layout, which roads conflict, and how the points are coupled.',
+      'There are three boxes on the road now. Ashford (the diamond, where everything fouls everything). Kingsway Crossing (a scissors crossover between the mains — next lesson). And Portside (twin turnouts — one lever sets the branch and the sidings together). Complete each junction in the real duty to unlock the next in your career book.',
+      'Press Next and the training panel becomes Kingsway. Watch how the same eight levers mean a crossover here: lever 5 is the Down Crossover signal, lever 7 clears Up trains out of the crossover to the west.',
+    ],
+  },
+  {
+    title: 'Kingsway — cross over with 104',
+    body: [
+      'At Kingsway the points (104) sit between the two main lines. NORMAL gives you both mains straight through — and both can run at once. REVERSE connects the lines with the diagonal crossover: a Down train can cross to the Up line heading east, or an Up train cross to the Down line heading west. Never both — the diagonal is one piece of road.',
+      'Set the crossover road for a Down train: reverse 104 (lever 2), lock it (lever 3), S1 in (lever 1), then S3 (lever 5) — the Down Crossover advance. A training train will cross from the Down line to the Up line in front of you. Watch the brass blades at both crossover ends throw together.',
+    ],
+  },
+  {
+    title: 'Kingsway — run the mains in parallel',
+    body: [
+      'Here is the crossover box’s party trick. With 104 NORMAL, a Down train on the top line and an Up train on the bottom line do not conflict at all — the frame will happily lock Route A and Route C at the same time. Release the crossover road first (signals off in order, FPL out, points back to NORMAL), then set BOTH main roads: S1+S2 for the Down, S4+S6 for the Up.',
+      'Two training trains will run through together in opposite directions. This is where Kingsway earns its keep on a busy duty: parallel moves double your throughput — if you set them up before the trains arrive.',
+    ],
+  },
+  {
+    title: 'Portside — one lever, two turnouts',
+    body: [
+      'Portside is a night box with two separate turnouts worked by one coupled lever (107): at the top, the Millbrook branch leaves the Down line; at the bottom, the freight sidings leave the Up line. REVERSE 107 sets both alternative roads at once — branch for Down trains, sidings for Up trains — and they do not conflict with each other.',
+      'Set the full parallel move: FPL in, then S1+S3 for a branch train AND S4+S5 for a siding train. Both training trains will run at once, one to Millbrook, one into the sidings under the lights. In the real duty, siding moves are where your freight trains hide while the mains stay clear.',
+    ],
+  },
+  {
+    title: 'The busy box — traffic, weather, possessions',
+    body: [
+      'Real duties are not eight tidy trains. At the briefing desk you will choose the junction and the length of duty — Standard (8 trains), Rush Hour (12), or Marathon (16) — dealt fresh from a timetable seed every duty, so no two shifts are quite alike. Reroll the seed at the desk if you fancy a different hand.',
+      'Three more things arrive with the busy box. Weather: rain lengthens braking distances and fog slows approaches, so signal early. Engineering possessions: a road can be closed for part of the duty — its signals will refuse at the frame until the work clears, so plan around it. And relief trains: an extra mid-duty service worth a +50 bonus if you keep it to time.',
+      'Try it now: start free practice below. Trains will keep coming in rotation on this junction — set each road with the full recipe, clear behind each train, and watch for the weather and possession notices in the log when they appear in real duties.',
+    ],
+  },
+  {
     title: 'You are ready, signaller',
     body: [
-      'That is the entire craft: shift the tracks with lever 2, lock the path with the blue FPL, entry signal then advance signal, watch the train through, and clear the road behind it — in that order, every time.',
-      'Scoring, for the duty ahead: on time +100 per train, lateness eats 4 points a second, passing a signal at DANGER (a SPAD) −120, and leaving a train standing foul of the diamond −40 as a near-miss. Eight trains, 800 points.',
-      'Practise freely below as long as you like — trains will keep coming in rotation — or ring the bell and start the real duty: 06:00, eight booked trains, one diamond to mind.',
+      'That is the complete craft across all three boxes: shift the tracks with lever 2, lock the path with the blue FPL, entry signal then advance signal, watch the train through, and clear the road behind it — in that order, every time. The junctions differ in layout and conflicts; the discipline never does.',
+      'Your career book remembers: complete Ashford to unlock Kingsway, complete Kingsway to unlock Portside, and your best score on every duty is kept. Put your name on the frame at the briefing desk — it signs your handback certificate. Scoring per train: on time +100 (relief +50), lateness −4/sec, a SPAD −120, standing foul −40.',
+      'Ring the bell and take a real duty: choose your junction, your pattern, read the forecast — and mind the junction.',
     ],
   },
 ];
@@ -133,11 +190,17 @@ interface Msg { text: string; tone: 'info' | 'ok' | 'bad'; seq: number }
 
 export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
   const leversRef = useRef<LeverState>([false, false, false, false, false, false, false, false]);
-  const trainRef = useRef<TrainRuntime | null>(null);
+  const trainsRef = useRef<TrainRuntime[]>([]);
+  const junctionRef = useRef<JunctionDef>(ASHFORD);
   const stepRef = useRef(0);
   const elapsedRef = useRef(0);
-  const freeRef = useRef({ active: false, spawned: 0, nextAt: 0 });
-  const flagsRef = useRef({ triedPointsLocked: false, spawnedBranch: false, spawnedUp: false });
+  const freeRef = useRef<{ active: boolean; spawned: number; nextAt: number; cycle: TrainDef[]; exitedCount: number }>(
+    { active: false, spawned: 0, nextAt: 0, cycle: FREE_CYCLE, exitedCount: 0 },
+  );
+  const flagsRef = useRef({
+    triedPointsLocked: false, spawnedBranch: false, spawnedUp: false,
+    kingsCross: false, kingsDown: false, kingsUp: false, portBranch: false, portSiding: false,
+  });
   const msgRef = useRef<Msg>({ text: 'Training panel live. Follow the steps on the right — the frame is real, and so are its refusals.', tone: 'info', seq: 0 });
 
   const [, setTick] = useState(0);
@@ -145,30 +208,64 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
   const [maxStep, setMaxStep] = useState(0);
   const [freeMode, setFreeMode] = useState(false);
   const [shakingLever, setShakingLever] = useState<number | null>(null);
+  const [junctionId, setJunctionIdState] = useState('ashford');
+
+  const switchJunction = (id: string) => {
+    const j = getJunction(id);
+    junctionRef.current = j;
+    setJunctionIdState(j.id);
+    leversRef.current = [false, false, false, false, false, false, false, false];
+    trainsRef.current = [];
+    flagsRef.current = {
+      triedPointsLocked: false, spawnedBranch: false, spawnedUp: false,
+      kingsCross: false, kingsDown: false, kingsUp: false, portBranch: false, portSiding: false,
+    };
+    freeRef.current = { active: false, spawned: 0, nextAt: 0, cycle: freeCycleFor(j), exitedCount: 0 };
+    setFreeMode(false);
+    msgRef.current = { text: `Panel changed to ${j.name} — ${j.subtitle}. Frame free, no route set.`, tone: 'info', seq: msgRef.current.seq + 1 };
+    setTick((x) => x + 1);
+  };
 
   const setStep = (i: number) => {
+    const desired = i <= 8 ? 'ashford' : i <= 11 ? 'kingsway' : 'portside';
+    if (junctionRef.current.id !== desired) switchJunction(desired);
     stepRef.current = i;
     setStepState(i);
     setMaxStep((m) => Math.max(m, i));
+    setTick((x) => x + 1);
   };
 
   const spawnTrain = (def: TrainDef) => {
-    const t = makeRuntime(def, PATHS[def.route].length);
+    const j = junctionRef.current;
+    const t = makeRuntime(def, getJunctionPaths(j)[def.route].length);
     t.spawned = true;
-    trainRef.current = t;
-    bell(2);
+    trainsRef.current.push(t);
+    if (def.cls === 'Freight') bell(1, 1175);
+    else if (def.cls === 'Express') bell(3, 1568);
+    else bell(2, 1568);
   };
 
   const maybeSpawn = () => {
     const s = stepRef.current;
     const lv = leversRef.current;
-    if (s === 4 && lever(lv, 5) && !flagsRef.current.spawnedBranch) { spawnTrain(TRAIN_BRANCH_DOWN); flagsRef.current.spawnedBranch = true; }
-    if (s === 7 && lever(lv, 8) && !flagsRef.current.spawnedUp) { spawnTrain(TRAIN_UP_MAIN); flagsRef.current.spawnedUp = true; }
+    const has = (route: string) => trainsRef.current.some((t) => t.route === route);
+    if (s === 4 && lever(lv, 5) && !has('DOWN_BRANCH')) spawnTrain(TRAIN_BRANCH_DOWN);
+    if (s === 7 && lever(lv, 8) && !has('UP_MAIN')) spawnTrain(TRAIN_UP_MAIN);
+    if (s === 10 && lever(lv, 5) && !has('DOWN_CROSS')) spawnTrain(TRAIN_KINGS_CROSS);
+    if (s === 11 && lever(lv, 1) && lever(lv, 4) && lever(lv, 6) && lever(lv, 8)) {
+      if (!has('DOWN_MAIN')) spawnTrain(TRAIN_KINGS_DOWN);
+      if (!has('UP_MAIN')) spawnTrain(TRAIN_KINGS_UP);
+    }
+    if (s === 12 && lever(lv, 1) && lever(lv, 5) && lever(lv, 6) && lever(lv, 7)) {
+      if (!has('DOWN_BRANCH')) spawnTrain(TRAIN_PORT_BRANCH);
+      if (!has('UP_SIDING')) spawnTrain(TRAIN_PORT_SIDING);
+    }
     const fr = freeRef.current;
     if (fr.active) {
-      const tr = trainRef.current;
-      if (!tr || (tr.exited && elapsedRef.current >= fr.nextAt)) {
-        spawnTrain(FREE_CYCLE[fr.spawned % FREE_CYCLE.length]);
+      const anyLive = trainsRef.current.some((t) => !t.exited);
+      if (!anyLive && elapsedRef.current >= fr.nextAt) {
+        trainsRef.current = trainsRef.current.filter((t) => !t.exited);
+        spawnTrain(fr.cycle[fr.spawned % fr.cycle.length]);
         fr.spawned += 1;
       }
     }
@@ -177,32 +274,39 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
   const tickSim = (dt: number) => {
     elapsedRef.current += dt;
     maybeSpawn();
-    const tr = trainRef.current;
-    if (!tr || tr.exited) return;
+    const j = junctionRef.current;
+    const paths = getJunctionPaths(j);
+    const sigSAll = signalSFor(j);
     const lv = leversRef.current;
-    let stopS = Infinity;
-    for (const sig of ROUTE_SIGNALS[tr.route]) {
-      const sigS = SIGNAL_S[tr.route][sig];
-      if (tr.s < sigS && !lever(lv, SIGNAL_LEVER[sig])) stopS = Math.min(stopS, sigS - 42);
-    }
-    let desired = tr.cruise;
-    if (Number.isFinite(stopS)) {
-      const dist = Math.max(0, stopS - tr.s);
-      desired = Math.min(desired, Math.sqrt(2 * 30 * dist));
-      if (dist < 1.5) desired = 0;
-    }
-    if (desired > tr.speed) tr.speed = Math.min(desired, tr.speed + 36 * dt);
-    else tr.speed = Math.max(desired, tr.speed - 115 * dt);
-    const prevS = tr.s;
-    tr.s += tr.speed * dt;
-    for (const sig of ROUTE_SIGNALS[tr.route]) {
-      const sigS = SIGNAL_S[tr.route][sig];
-      if (prevS < sigS && tr.s >= sigS) tr.passedSigs.add(sig);
-    }
-    if (tr.s > PATHS[tr.route].length + 90) {
-      tr.exited = true;
-      clearDing();
-      if (freeRef.current.active) freeRef.current.nextAt = elapsedRef.current + 2.5;
+    for (const tr of trainsRef.current) {
+      if (tr.exited) continue;
+      let stopS = Infinity;
+      for (const sig of j.signals.filter((x) => x.routes.includes(tr.route))) {
+        const sigS = sigSAll[tr.route][sig.id];
+        if (tr.s < sigS && !lever(lv, sig.lever)) stopS = Math.min(stopS, sigS - 42);
+      }
+      let desired = tr.cruise;
+      if (Number.isFinite(stopS)) {
+        const dist = Math.max(0, stopS - tr.s);
+        desired = Math.min(desired, Math.sqrt(2 * 30 * dist));
+        if (dist < 1.5) desired = 0;
+      }
+      if (desired > tr.speed) tr.speed = Math.min(desired, tr.speed + 36 * dt);
+      else tr.speed = Math.max(desired, tr.speed - 115 * dt);
+      const prevS = tr.s;
+      tr.s += tr.speed * dt;
+      for (const sig of j.signals.filter((x) => x.routes.includes(tr.route))) {
+        const sigS = sigSAll[tr.route][sig.id];
+        if (prevS < sigS && tr.s >= sigS) tr.passedSigs.add(sig.id);
+      }
+      if (tr.s > paths[tr.route].length + 90) {
+        tr.exited = true;
+        clearDing();
+        if (freeRef.current.active) {
+          freeRef.current.exitedCount += 1;
+          if (!trainsRef.current.some((x) => !x.exited)) freeRef.current.nextAt = elapsedRef.current + 2.5;
+        }
+      }
     }
   };
 
@@ -221,40 +325,29 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const buildContext = (forLever?: number): InterlockContext => {
-    const tr = trainRef.current;
-    const active = tr && tr.spawned && !tr.exited ? tr : null;
-    let pointsFouled = false;
-    let diamondFouledBy: string | null = null;
-    let diamondFouledRoute: RouteId | null = null;
-    if (active) {
-      const tail = active.s - active.consistLength;
-      const dS = DIAMOND_S[active.route];
-      if (active.s > dS - 55 && tail < dS + 55) {
-        pointsFouled = true;
-        diamondFouledBy = active.headcode;
-        diamondFouledRoute = active.route;
-      }
-      const ms = MERGE_S[active.route];
-      if (ms !== undefined && active.s > ms - 55 && tail < ms + 55) pointsFouled = true;
-    }
-    let branchConflict: string | null = null;
-    if (active) {
-      if (forLever === SIGNAL_LEVER.S3 && active.route === 'BRANCH_UP' && active.s < DIAMOND_S.BRANCH_UP + 10) branchConflict = active.headcode;
-      if (forLever === SIGNAL_LEVER.S5 && active.route === 'DOWN_BRANCH' && active.s > DIAMOND_S.DOWN_BRANCH - 10) branchConflict = active.headcode;
-    }
+  const buildContext = (): InterlockContext => {
+    const j = junctionRef.current;
+    const paths = getJunctionPaths(j);
+    const zoneIndex = buildZoneIndex(j, paths);
+    const sigSAll = signalSFor(j);
+    const activeTrains = trainsRef.current.filter((t) => t.spawned && !t.exited);
+    const foulingTrains = activeTrains
+      .map((t) => ({ headcode: t.headcode, route: t.route, zones: zonesOverlappedBy(t, j, zoneIndex) }))
+      .filter((t) => t.zones.length > 0);
     const approachLocked: Record<string, boolean> = {};
-    for (const sig of Object.keys(SIGNAL_LEVER)) {
-      const ss = active ? SIGNAL_S[active.route][sig] : undefined;
-      approachLocked[sig] = !!active && ss !== undefined && active.s < ss && ss - active.s < 240 && active.speed > 12;
+    for (const sig of j.signals) {
+      approachLocked[sig.id] = activeTrains.some((t) => {
+        const ss = sigSAll[t.route]?.[sig.id];
+        return ss !== undefined && t.s < ss && ss - t.s < 240 && t.speed > 12;
+      });
     }
-    return { pointsFouled, diamondFouledBy, diamondFouledRoute, branchConflict, approachLocked };
+    return { foulingTrains, approachLocked, possessionRoutes: new Set() };
   };
 
   const handleLever = (n: number) => {
     ensureAudio();
     const lv = leversRef.current;
-    const result = attemptToggle(n, lv, buildContext(n));
+    const result = attemptToggle(n, lv, buildContext(), junctionRef.current);
     if (result.ok) {
       const next = [...lv];
       next[n - 1] = !next[n - 1];
@@ -273,8 +366,11 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
   };
 
   const levers = leversRef.current;
-  const train = trainRef.current;
+  const junction = getJunction(junctionId);
+  const trainsNow = trainsRef.current;
+  const train = trainsNow.find((t) => !t.exited) ?? trainsNow[trainsNow.length - 1] ?? null;
   const trainLive = train && !train.exited ? train : null;
+  const byRoute = (id: string) => trainsNow.find((t) => t.route === id);
 
   const isComplete = (s: number): boolean => {
     switch (s) {
@@ -287,22 +383,29 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
       case 6: return !pointsReverse(levers) && !fplPulled(levers) && !lever(levers, 1) && !lever(levers, 5);
       case 7: return lever(levers, 8);
       case 8: return !!train && train.route === 'UP_MAIN' && train.exited && !lever(levers, 8) && !lever(levers, 6) && !lever(levers, 3);
+      case 9: return true;
+      case 10: return !!byRoute('DOWN_CROSS')?.exited;
+      case 11: return !!byRoute('DOWN_MAIN')?.exited && !!byRoute('UP_MAIN')?.exited
+        && !lever(levers, 1) && !lever(levers, 4) && !lever(levers, 6) && !lever(levers, 8) && !lever(levers, 3);
+      case 12: return !!byRoute('DOWN_BRANCH')?.exited && !!byRoute('UP_SIDING')?.exited
+        && !lever(levers, 1) && !lever(levers, 5) && !lever(levers, 6) && !lever(levers, 7) && !lever(levers, 3);
+      case 13: return freeRef.current.exitedCount >= 1;
       default: return true;
     }
   };
 
   const freeTargetDef = (): TrainDef => {
     const fr = freeRef.current;
-    if (trainLive && !trainLive.passedSigs.has(ROUTE_SIGNALS[trainLive.route][1])) {
+    if (trainLive && !trainLive.passedSigs.has(routeById(junction, trainLive.route).advanceSignal)) {
       return { headcode: trainLive.headcode, route: trainLive.route, cls: trainLive.cls, from: trainLive.from, to: trainLive.to, spawnAt: 0, schedLabel: '--:--', livery: trainLive.livery, units: trainLive.units, cruise: trainLive.cruise };
     }
-    return FREE_CYCLE[fr.spawned % FREE_CYCLE.length];
+    return fr.cycle[fr.spawned % fr.cycle.length];
   };
 
   const hintFor = (s: number): number | null => {
     if (freeMode) {
       const def = freeTargetDef();
-      return computeHint(levers, def.route, def.headcode)?.lever ?? null;
+      return computeHint(levers, def.route, def.headcode, junction)?.lever ?? null;
     }
     switch (s) {
       case 1: return pointsReverse(levers) ? null : 2;
@@ -330,6 +433,70 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
         }
         if (trainLive.passedSigs.has('S6') && lever(levers, 8)) return 8;
         if (trainLive.passedSigs.has('S4') && lever(levers, 6)) return 6;
+        return null;
+      }
+      case 10: {
+        for (const [n, to] of [[2, true], [3, true], [1, true], [5, true]] as const) if (lever(levers, n) !== to) return n;
+        return null;
+      }
+      case 11: {
+        const d0 = byRoute('DOWN_MAIN');
+        const u0 = byRoute('UP_MAIN');
+        if (d0 || u0) {
+          const d = d0;
+          const u = u0;
+          // After the trains: replace signals (advance first), FPL last.
+          if ((!d || d.exited) && (!u || u.exited)) {
+            for (const n of [8, 6, 4, 1, 3]) if (lever(levers, n)) return n;
+            return null;
+          }
+          if (d && !d.exited) {
+            if (d.passedSigs.has('S2') && lever(levers, 4)) return 4;
+            if (d.passedSigs.has('S1') && lever(levers, 1)) return 1;
+          }
+          if (u && !u.exited) {
+            if (u.passedSigs.has('S6') && lever(levers, 8)) return 8;
+            if (u.passedSigs.has('S4') && lever(levers, 6)) return 6;
+          }
+          return null;
+        }
+        // Setup is two phases (release crossover, then set both mains) —
+        // levers 1 and 3 appear in both, so hint by phase, not by list scan.
+        if (pointsReverse(levers)) {
+          if (lever(levers, 5)) return 5;
+          if (lever(levers, 1)) return 1;
+          if (lever(levers, 3)) return 3;
+          return 2;
+        }
+        if (!lever(levers, 3)) return 3;
+        if (!lever(levers, 1)) return 1;
+        if (!lever(levers, 4)) return 4;
+        if (!lever(levers, 6)) return 6;
+        if (!lever(levers, 8)) return 8;
+        return null;
+      }
+      case 12: {
+        const b0 = byRoute('DOWN_BRANCH');
+        const s0 = byRoute('UP_SIDING');
+        if (b0 || s0) {
+          const b = b0;
+          const s = s0;
+          if ((!b || b.exited) && (!s || s.exited)) {
+            for (const n of [5, 7, 1, 6, 3]) if (lever(levers, n)) return n;
+            return null;
+          }
+          if (b && !b.exited) {
+            if (b.passedSigs.has('S3') && lever(levers, 5)) return 5;
+            if (b.passedSigs.has('S1') && lever(levers, 1)) return 1;
+          }
+          if (s && !s.exited) {
+            if (s.passedSigs.has('S5') && lever(levers, 7)) return 7;
+            if (s.passedSigs.has('S4') && lever(levers, 6)) return 6;
+          }
+          return null;
+        }
+        const seq: [number, boolean][] = [[2, true], [3, true], [1, true], [5, true], [6, true], [7, true]];
+        for (const [n, to] of seq) if (lever(levers, n) !== to) return n;
         return null;
       }
       default: return null;
@@ -378,6 +545,41 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
         { label: '1TUT clears the panel', done: !!train?.exited },
         { label: 'Replace 8 → 6 → 3 to leave the frame free', done: !L(8) && !L(6) && !L(3) },
       ];
+      case 9: return [
+        { label: 'Ashford — diamond crossing: every route conflicts', done: true },
+        { label: 'Kingsway — crossover: mains can run in parallel', done: true },
+        { label: 'Portside — twin turnouts, parallel branch + sidings', done: true },
+      ];
+      case 10: return [
+        { label: 'Lever 2 — Points 104 REVERSE (crossover)', done: L(2) },
+        { label: 'Lever 3 — FPL 104 in', done: L(3) },
+        { label: 'Lever 1 — S1 Down Home OFF', done: L(1) },
+        { label: 'Lever 5 — S3 Down Crossover OFF', done: L(5) },
+        { label: 'Training train crosses Down → Up line through the diagonal', done: !!byRoute('DOWN_CROSS')?.passedSigs.has('S3') },
+        { label: 'Train clears eastbound on the Up line', done: !!byRoute('DOWN_CROSS')?.exited },
+      ];
+      case 11: return [
+        { label: 'Release crossover road: 5 → 1 → 3, points 2 NORMAL', done: !L(5) && !L(1) && !L(3) && !L(2) },
+        { label: 'Route A set: FPL (3) · S1 (1) · S2 (4)', done: L(3) && L(1) && L(4) },
+        { label: 'Route C set alongside: S4 (6) · S6 (8)', done: L(6) && L(8) },
+        { label: 'Both trains pass their advance signals', done: !!byRoute('DOWN_MAIN')?.passedSigs.has('S2') && !!byRoute('UP_MAIN')?.passedSigs.has('S6') },
+        { label: 'Both trains clear at the same time', done: !!byRoute('DOWN_MAIN')?.exited && !!byRoute('UP_MAIN')?.exited },
+        { label: 'Replace 8 → 6 → 4 → 1 → 3 to free the frame', done: !L(8) && !L(6) && !L(4) && !L(1) && !L(3) },
+      ];
+      case 12: return [
+        { label: 'Lever 2 — Points 107 REVERSE (branch + sidings)', done: L(2) },
+        { label: 'Lever 3 — FPL 107 in', done: L(3) },
+        { label: 'Branch road: S1 (1) · S3 (5)', done: L(1) && L(5) },
+        { label: 'Sidings road alongside: S4 (6) · S5 (7)', done: L(6) && L(7) },
+        { label: 'Branch train clears to Millbrook', done: !!byRoute('DOWN_BRANCH')?.exited },
+        { label: 'Siding train clears into the sidings', done: !!byRoute('UP_SIDING')?.exited },
+        { label: 'Replace all signals (5·7·1·6) then FPL (3)', done: !L(5) && !L(7) && !L(1) && !L(6) && !L(3) },
+      ];
+      case 13: return [
+        { label: 'Duties come in Standard (8), Rush Hour (12), Marathon (16) — dealt fresh each seed', done: true },
+        { label: 'Weather and possessions change the road — read the forecast at the desk', done: true },
+        { label: 'Free practice: clear one full training train', done: freeRef.current.exitedCount >= 1 },
+      ];
       default: return [
         { label: 'Shift the tracks — lever 2', done: true },
         { label: 'Lock the path — lever 3 (blue FPL)', done: true },
@@ -390,8 +592,8 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
   const objectiveText = (s: number): string => {
     if (freeMode) {
       const def = freeTargetDef();
-      const rd = routeDef(def.route);
-      return `Free practice — next: ${def.headcode}, ${rd.name}. Recipe: 101 ${rd.points === 'N' ? 'NORMAL' : 'REVERSE'} → FPL (3) → ${rd.entrySignal} (${rd.entryLever}) → ${rd.advanceSignal} (${rd.advanceLever}). Follow the NEXT tag.`;
+      const rd = routeById(junction, def.route);
+      return `Free practice — next: ${def.headcode}, ${rd.name}. Recipe: ${junction.pointsId} ${rd.points === 'N' ? 'NORMAL' : 'REVERSE'} → FPL (3) → ${rd.entrySignal} (${rd.entryLever}) → ${rd.advanceSignal} (${rd.advanceLever}). Follow the NEXT tag.`;
     }
     switch (s) {
       case 0: return 'Nothing to pull yet — press Next to throw the points.';
@@ -402,12 +604,38 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
       case 5: return trainLive ? 'Watch 2TUT run. Replace S3 (5) after it passes, then S1 (1).' : '2TUT is clear to Millbrook. Press Next to release the road.';
       case 6: return isComplete(6) ? 'Road released, points NORMAL. Press Next.' : 'Release in order: 5 → 1 → 3, then lever 2 back to NORMAL (Main).';
       case 7: return lever(levers, 8) ? 'Route C set — 1TUT is coming from Eastfield. Press Next.' : 'Mirror image: FPL (3) → S4 (6) → S6 (8). Points stay NORMAL.';
-      case 8: return trainLive ? 'Watch 1TUT run west. Replace 8 after S6, 6 after S4, then 3.' : 'Frame free again. Press Next to finish.';
+      case 8: return trainLive ? 'Watch 1TUT run west. Replace 8 after S6, 6 after S4, then 3.' : 'Frame free again. Press Next to tour the other junctions.';
+      case 9: return 'Press Next — the panel becomes Kingsway Crossing.';
+      case 10: {
+        const cross = byRoute('DOWN_CROSS');
+        if (cross && !cross.exited) return 'Watch 2K01 cross from the Down line to the Up line through the diagonal.';
+        return 'Crossover recipe: 104 REVERSE (2) → FPL (3) → S1 (1) → S3 (5). Follow the NEXT tag.';
+      }
+      case 11: {
+        const d = byRoute('DOWN_MAIN');
+        const u = byRoute('UP_MAIN');
+        if (d && u && !d.exited && !u.exited) return 'Both main roads are locked together — watch the trains pass each other.';
+        if (d?.exited && u?.exited) return 'Both clear. Replace 8 → 6 → 4 → 1 → 3 to free the frame, then Next to Portside.';
+        return 'Release the crossover (5→1→3), points NORMAL (2), then set BOTH mains: 3→1→4 and 6→8.';
+      }
+      case 12: {
+        const b = byRoute('DOWN_BRANCH');
+        const s = byRoute('UP_SIDING');
+        if (b && s && !b.exited && !s.exited) return 'Branch and sidings roads locked together — two trains, opposite ends of the box.';
+        if (b?.exited && s?.exited) return 'Both clear. Replace the signals, then the FPL, then Next.';
+        return 'Parallel recipe: 107 REVERSE (2) → FPL (3) → branch 1+5 and sidings 6+7. Follow the NEXT tag.';
+      }
+      case 13: return freeMode
+        ? 'Free practice is running — clear one full train with the recipe, then Next.'
+        : 'Start free practice with the button below, then clear one train end to end.';
       default: return 'Start the real duty — or keep practising below.';
     }
   };
 
   const hintLever = freeMode || step === 9 ? hintFor(step) : hintFor(step);
+  const tutFoulActive = trainsNow.some(
+    (t) => !t.exited && t.speed < 6 && zonesOverlappedBy(t, junction, buildZoneIndex(junction, getJunctionPaths(junction))).length > 0,
+  );
   const meta = STEPS[step];
   const items = checklist(step);
   const msg = msgRef.current;
@@ -418,25 +646,23 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
     setFreeMode(next);
     freeRef.current.active = next;
     if (next) {
-      trainRef.current = null;
+      trainsRef.current = trainsRef.current.filter((t) => !t.exited);
+      freeRef.current.cycle = freeCycleFor(junctionRef.current);
       freeRef.current.spawned = 0;
+      freeRef.current.exitedCount = 0;
       freeRef.current.nextAt = elapsedRef.current;
-      msgRef.current = { text: 'Free practice — trains will keep coming. Set each road with the full recipe.', tone: 'info', seq: msgRef.current.seq + 1 };
+      msgRef.current = { text: `Free practice at ${junctionRef.current.name} — trains will keep coming. Set each road with the full recipe.`, tone: 'info', seq: msgRef.current.seq + 1 };
     } else {
-      trainRef.current = null;
+      trainsRef.current = [];
       msgRef.current = { text: 'Free practice off. Back to the steps.', tone: 'info', seq: msgRef.current.seq + 1 };
     }
     setTick((x) => x + 1);
   };
 
   const resetTutorial = () => {
-    leversRef.current = [false, false, false, false, false, false, false, false];
-    trainRef.current = null;
+    switchJunction('ashford');
     elapsedRef.current = 0;
-    flagsRef.current = { triedPointsLocked: false, spawnedBranch: false, spawnedUp: false };
-    freeRef.current = { active: false, spawned: 0, nextAt: 0 };
-    setFreeMode(false);
-    msgRef.current = { text: 'Training panel reset. Frame free — no route set.', tone: 'info', seq: msgRef.current.seq + 1 };
+    msgRef.current = { text: 'Training panel reset to Ashford. Frame free — no route set.', tone: 'info', seq: msgRef.current.seq + 1 };
     setStep(0);
     setMaxStep(0);
     setTick((x) => x + 1);
@@ -449,34 +675,34 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
           <span className="brandSignals" aria-hidden="true"><i className="dot r" /><i className="dot g" /></span>
           <div>
             <h1>SIGNALBOX</h1>
-            <p>Lever School · Ashford Junction training panel</p>
+            <p>Lever School · {junction.name} training panel</p>
           </div>
         </div>
         <div className="hud">
-          <div className="hudPlate"><span className="hudLabel">Lesson</span><strong className="mono">{Math.min(step + 1, 10)}/10</strong></div>
+          <div className="hudPlate"><span className="hudLabel">Lesson</span><strong className="mono">{step + 1}/{STEPS.length}</strong></div>
           <button type="button" className="hudBtn" onClick={resetTutorial} title="Restart the tutorial">Restart lesson</button>
           <button type="button" className="hudBtn active" onClick={onStartDuty} title="Skip the tutorial and go to the real duty">Skip to duty →</button>
         </div>
       </header>
 
       <main className="tutorialGrid">
-        <section className="enamelPanel">
+        <section className={`enamelPanel theme-${junction.theme}`}>
           <span className="screw tl" /><span className="screw tr" /><span className="screw bl" /><span className="screw br" />
           <div className="panelHeader tutHeader">
             <div className="enamelSign">
               <h2>TRAINING PANEL</h2>
-              <p>Ashford Jcn · exercise road · real interlocking</p>
+              <p>{junction.name} · exercise road · real interlocking</p>
             </div>
             <div className={`messageLamp tone-${msg.tone}`} key={msg.seq} role="status" aria-live="polite">
               <span className="lampDot" />
               <span>{msg.tone === 'bad' ? `INTERLOCKING REFUSES — ${msg.text}` : msg.text}</span>
             </div>
           </div>
-          <div className="diagramWrap">
-            <TrackDiagram paths={PATHS} trains={trainRef.current ? [trainRef.current] : []} levers={levers} diamondFouling={false} />
+          <div className={`diagramWrap theme-${junction.theme}`}>
+            <TrackDiagram junction={junction} paths={getJunctionPaths(junction)} trains={trainsNow} levers={levers} foulActive={tutFoulActive} />
           </div>
           <DiagramLegend />
-          <LeverFrame levers={levers} onLever={handleLever} hintLever={hintLever} shakingLever={shakingLever} locked={lockedRoute(levers)} />
+          <LeverFrame levers={levers} meta={junction.leverMeta} onLever={handleLever} hintLever={hintLever} shakingLever={shakingLever} lockedCodes={lockedRoutes(levers, junction).map((id) => routeById(junction, id).code).join('+') || null} />
         </section>
 
         <aside className="tutorialCard">
@@ -496,7 +722,7 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
           </div>
 
           <div className="tutBody">
-            <p className="overlayEyebrow">Step {step + 1} of 10</p>
+            <p className="overlayEyebrow">Step {step + 1} of {STEPS.length}</p>
             <h3>{meta.title}</h3>
             {meta.body.map((p, i) => <p key={i}>{p}</p>)}
 
@@ -519,7 +745,7 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
                 <span className="hudLabel">Free practice running</span>
                 <p>
                   {trainLive
-                    ? `${trainLive.headcode} is on the panel (${routeDef(trainLive.route).name}) — set its road if you haven't, then clear behind it.`
+                    ? `${trainLive.headcode} is on the panel (${routeById(junction, trainLive.route).name}) — set its road if you haven't, then clear behind it.`
                     : 'Next practice train is due in a breath — pre-set its road.'}
                 </p>
                 <button type="button" className="hudBtn tutSmallBtn" onClick={toggleFree}>Stop free practice</button>
@@ -528,21 +754,27 @@ export default function Tutorial({ onStartDuty }: { onStartDuty: () => void }) {
 
             <div className="tutNav">
               <button type="button" className="hudBtn tutNavBtn" disabled={step === 0} onClick={() => setStep(Math.max(0, step - 1))}>← Back</button>
-              {step < 9 ? (
+              {step < 14 ? (
                 <button
                   type="button"
                   className="brassBtn tutNextBtn"
                   disabled={!isComplete(step) || freeMode}
-                  onClick={() => setStep(Math.min(9, step + 1))}
+                  onClick={() => setStep(Math.min(14, step + 1))}
                 >
-                  {step === 4 ? 'Next — watch it run →' : step === 7 ? 'Next — run it home →' : 'Next step →'}
+                  {step === 4 ? 'Next — watch it run →'
+                    : step === 7 ? 'Next — run it home →'
+                    : step === 9 ? 'Travel to Kingsway →'
+                    : step === 11 ? 'Travel to Portside →'
+                    : 'Next step →'}
                 </button>
               ) : (
                 <button type="button" className="brassBtn tutNextBtn" onClick={onStartDuty}>Ring the bell — begin duty</button>
               )}
             </div>
-            {step === 9 && !freeMode && (
-              <button type="button" className="hudBtn tutFreeBtn" onClick={toggleFree}>Practise freely first — endless training trains</button>
+            {(step === 13 || step === 14) && !freeMode && (
+              <button type="button" className="hudBtn tutFreeBtn" onClick={toggleFree}>
+                {step === 13 ? 'Start free practice — clear one train' : 'Practise freely first — endless training trains'}
+              </button>
             )}
             <p className="tutFine">Complete each “Your move” with the levers below the panel. Wrong order? The frame refuses and tells you why — that is learning, not failure. Keys 1–8 also work.</p>
           </div>
